@@ -7,8 +7,9 @@ gh = "github:{path}"
 kra = "gh:kradalby/{path}"
 nix = "gh:NixOS/nixpkgs/{path}"
 
-# Nested inputs with these names share our pin.
+# Nested inputs with these names share our pin: one nixpkgs, one Go.
 [all_follow]
+go = "go"
 nixpkgs = "nixpkgs"
 flake-utils = "flake-utils"
 systems = "flake-utils/systems"
@@ -22,3 +23,11 @@ url = "gh:numtide/flake-utils"
 [inputs.kranix]
 url = "kra:kranix"
 
+# Our Go toolchain: nixpkgs lags Go releases, this follows go.dev's newest
+# stable tag. Named `go` so consumers' all_follow can swap in their own.
+[inputs.go]
+url = "https://go.dev/dl/go{version}.src.tar.gz"
+type = "fixed"
+unpack = "tarball"
+tag = "go{version}"
+tags_from = "gh:golang/go"
