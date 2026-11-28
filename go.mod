@@ -1,6 +1,6 @@
 module github.com/kradalby/homewizard-p1-exporter
 
-go 1.27.0
+go 1.27.4
 
 require (
 	github.com/prometheus/client_golang v1.24.1
