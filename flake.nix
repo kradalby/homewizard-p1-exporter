@@ -1,107 +1,82 @@
 {
   description = "homewizard-p1-exporter";
 
-  # Inputs are tack pins (.tack/pins.toml); `tack update` moves them.
+  # Inputs are tack pins (.tack/pins.toml); `tack update` moves them. These
+  # placeholders only exist so plain flakes can `follows` them.
+  inputs = {
+    empty = {
+      url = "file+https://raw.githubusercontent.com/NixOS/nixpkgs/619c39f6eac5d1ed6b8f073a9414baf7034b2356/nixos/tests/empty-file";
+      flake = false;
+    };
+    nixpkgs.follows = "empty";
+    go.follows = "empty";
+    flake-utils.follows = "empty";
+  };
+
   outputs =
     { self, ... }@args:
     let
-      inputs = (import ./.tack) { overrides = args.tackOverrides or { }; };
+      inputs = (import ./.tack) {
+        overrides = args.tackOverrides or { };
+        flakeInputs = args;
+      };
       inherit (inputs) nixpkgs flake-utils kranix;
-      homewizard-p1-exporterVersion = if (self ? shortRev) then self.shortRev else "dev";
-      vendorHash = "sha256-2q/Az624KXDNY8GkEAkyXD/qlr0gbbhwBRa1DBKSAWc=";
+      kn = kranix.lib;
+      callApp = pkgs: kn.callGoApp pkgs inputs.go ./package.nix { };
+      common = pkgs: {
+        inherit pkgs;
+        root = ./.;
+        pname = "homewizard-p1-exporter";
+        vendorHash = "sha256-2q/Az624KXDNY8GkEAkyXD/qlr0gbbhwBRa1DBKSAWc=";
+        goSource = inputs.go;
+        package = callApp pkgs;
+      };
     in
     {
-      overlays.default =
-        _: prev:
-        let
-          pkgs = nixpkgs.legacyPackages.${prev.stdenv.hostPlatform.system};
-          # buildGoLatestModule, not buildGo127Module: this tracks whatever the
-          # newest Go in nixpkgs is, so the next bump is a nixpkgs update only.
-          # Bare buildGoModule still resolves to the older default.
-          buildGo = pkgs.buildGoLatestModule;
-        in
-        {
-          homewizard-p1-exporter = buildGo {
-            pname = "homewizard-p1-exporter";
-            version = homewizard-p1-exporterVersion;
-            src = pkgs.nix-gitignore.gitignoreSource [ ] ./.;
-
-            subPackages = [ "cmd/homewizard-p1-exporter" ];
-
-            inherit vendorHash;
-          };
-
-          # Rebuild the Go dev tools against the latest Go so everything agrees
-          # on one version. golangci-lint and gopls already track it upstream.
-          gofumpt = prev.gofumpt.override { buildGoModule = buildGo; };
-          # goimports ships wrapped with a `go` on PATH. That `go` must be at
-          # least the go.mod directive, or GOTOOLCHAIN=auto tries to fetch a
-          # toolchain from inside the network-less treefmt sandbox.
-          gotools = prev.gotools.override {
-            buildGoModule = buildGo;
-            go = pkgs.go_latest;
-          };
-        };
+      overlays.default = final: _: { homewizard-p1-exporter = callApp final; };
     }
     # eachDefaultSystem still lists x86_64-darwin, which nixpkgs 26.11 dropped:
     # evaluating any output for it throws.
     // flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (
       system:
       let
-        pkgs = import nixpkgs {
-          overlays = [ self.overlays.default ];
-          inherit system;
-        };
-        kn = kranix.lib;
-        common = {
-          inherit pkgs;
-          root = ./.;
-          pname = "homewizard-p1-exporter";
-          version = homewizard-p1-exporterVersion;
-          inherit vendorHash;
-          goPkg = pkgs.go_latest;
-        };
-        buildDeps = with pkgs; [
-          git
-          go_latest
-        ];
-        devDeps =
-          with pkgs;
-          buildDeps
-          ++ [
-            golangci-lint
-            gofumpt
-            gopls
-            prek
-            entr
-          ];
+        pkgs = nixpkgs.legacyPackages.${system};
+        c = common pkgs;
       in
       {
         # `nix develop`
         devShells.default = pkgs.mkShell {
-          buildInputs = devDeps;
+          packages = [
+            pkgs.git
+            pkgs.prek
+            pkgs.entr
+          ]
+          ++ builtins.attrValues {
+            inherit (kn.goDevTools c)
+              go
+              golangci-lint
+              gofumpt
+              gopls
+              ;
+          };
         };
 
         # `nix build`
-        packages = {
-          inherit (pkgs) homewizard-p1-exporter;
-          default = kn.goBuild common;
-        };
+        packages.default = c.package;
 
-        formatter = kn.formatter common;
+        formatter = kn.formatter c;
 
         checks = {
-          build = kn.goBuild common;
-          gotest = kn.goTest common;
-          golangci-lint = kn.goLint common;
-          formatting = kn.goFormat common;
+          build = c.package;
+          golangci-lint = kn.goLint c;
+          formatting = kn.goFormat c;
         };
 
         # `nix run`
         apps =
           let
             # mkApp drops meta, and `nix flake check` warns on apps without it.
-            app = flake-utils.lib.mkApp { drv = pkgs.homewizard-p1-exporter; } // {
+            app = flake-utils.lib.mkApp { drv = c.package; } // {
               meta.description = "Run the Homewizard P1 Prometheus exporter";
             };
           in
@@ -132,7 +107,8 @@
                 description = ''
                   homewizard-p1-exporter package to use
                 '';
-                default = pkgs.homewizard-p1-exporter;
+                default = callApp pkgs;
+                defaultText = literalExpression "homewizard-p1-exporter built with the flake's Go on pkgs";
               };
 
               listenAddr = mkOption {
